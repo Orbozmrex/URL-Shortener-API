@@ -66,14 +66,14 @@ class UrlRepository:
         json["visits"]["days"] = days
 
         json["visits"]["os"] = {}
-        os_stmt = select(Visit.os, func.count(Visit.os).label("count")).group_by(Visit.os)
+        os_stmt = select(Visit.os, func.count(Visit.os).label("count")).group_by(Visit.os).where(Visit.url_id == url.id)
         os_result = await self.session.execute(os_stmt)
         for os, count in os_result:
             json["visits"]["os"][os] = count
 
 
         json["visits"]["browser"] = {}
-        browser_stmt = select(Visit.browser, func.count(Visit.browser).label("count")).group_by(Visit.browser)
+        browser_stmt = select(Visit.browser, func.count(Visit.browser).label("count")).group_by(Visit.browser).where(Visit.url_id == url.id)
         browser_result = await self.session.execute(browser_stmt)
         for browser, count in browser_result:
             json["visits"]["browser"][browser] = count
