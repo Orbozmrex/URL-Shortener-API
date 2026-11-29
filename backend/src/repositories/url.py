@@ -1,9 +1,10 @@
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, cast, Date, tuple_
 from ..database.models import Url, Visit
 from ..schemas.url import Url as Url_schema, UrlUpdate
 from redis.asyncio import Redis
 import orjson
+from collections import defaultdict
 
 class UrlRepository:
     def __init__(self, session: AsyncSession):
@@ -49,36 +50,55 @@ class UrlRepository:
         await self.session.commit()
 
     async def get_stats(self, url: Url):
+        subq = select(cast(Visit.visited_at, Date).label('day'), Visit.os, Visit.browser).where(Visit.url_id == url.id).subquery()
+
+        stmt = select(subq.c.day, 
+                      subq.c.os, 
+                      subq.c.browser, 
+                      func.count().label('count'),
+                      ).group_by(
+                          func.grouping_sets(
+                              tuple_(subq.c.day, subq.c.os), 
+                              tuple_(subq.c.day, subq.c.browser), 
+                              tuple_(subq.c.os,), 
+                              tuple_(subq.c.browser,)
+                            )
+                        )
+
+        result = await self.session.execute(stmt)
+
         url_model = Url_schema.model_validate(url)
-        json = url_model.model_dump()
-        json["visits"] = {}
+        data = url_model.model_dump()
 
-        visits_stmt = select(func.count()).select_from(Visit).where(Visit.url_id == url.id)
-        visits = await self.session.scalar(visits_stmt)
-        json["visits"]["total"] = visits
+        days_map = defaultdict(lambda: {"visits": 0, "os": {}, "browser": {}})
+        os = {}
+        browser = {}
+        total_visits = 0
 
-        days_stmt = select(
-                func.date(Visit.visited_at).label("day"),
-                func.count(Visit.id)).group_by(func.date(Visit.visited_at)).order_by(func.date(Visit.visited_at).asc()).where(Visit.url_id == url.id)
-        days_result = await self.session.execute(days_stmt)
+        for row in result.all():
+            if row.day is not None:
+                day_str = str(row.day)
+                if row.os is not None:
+                    days_map[day_str]["os"][row.os] = row.count
+                    days_map[day_str]["visits"] += row.count
+                    total_visits += row.count
+                elif row.browser is not None:
+                    days_map[day_str]["browser"][row.browser] = row.count
+            else:
+                if row.os is not None:
+                    os[row.os] = row.count
+                elif row.browser is not None:
+                    browser[row.browser] = row.count
 
-        days = [{"day": str(row.day), "visits": row.count} for row in days_result.all()]
-        json["visits"]["days"] = days
+        days = [{"day": day, **stats} for day, stats in sorted(days_map.items())]
 
-        json["visits"]["os"] = {}
-        os_stmt = select(Visit.os, func.count(Visit.os).label("count")).group_by(Visit.os).where(Visit.url_id == url.id)
-        os_result = await self.session.execute(os_stmt)
-        for os, count in os_result:
-            json["visits"]["os"][os] = count
-
-
-        json["visits"]["browser"] = {}
-        browser_stmt = select(Visit.browser, func.count(Visit.browser).label("count")).group_by(Visit.browser).where(Visit.url_id == url.id)
-        browser_result = await self.session.execute(browser_stmt)
-        for browser, count in browser_result:
-            json["visits"]["browser"][browser] = count
-        
-        return json
+        data["visits"] = {
+            "total": total_visits,
+            "days": days,
+            "os": os,
+            "browser": browser,
+        }
+        return data
 
 class UrlCachedRepository:
     def __init__(self, redis: Redis):
