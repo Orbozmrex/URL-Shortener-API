@@ -3,7 +3,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict, JsonConfigSettin
 from pydantic import computed_field, BaseModel, Field
 from pathlib import Path
 
-BACKEND_DIR = Path(__file__).resolve().parents[2]
 ROOT_DIR = Path(__file__).resolve().parents[3]
 
 class DatabaseSettings(BaseModel):
@@ -73,7 +72,7 @@ class Settings(BaseSettings):
     ratelimits: RateLimitSettings
 
     model_config = SettingsConfigDict(
-        env_file=BACKEND_DIR / ".env",
+        env_file=ROOT_DIR / ".env",
         json_file=ROOT_DIR / "config.json",
         env_file_encoding="utf-8",
         env_nested_delimiter="__",
